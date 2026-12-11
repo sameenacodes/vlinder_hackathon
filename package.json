@@ -1,0 +1,15 @@
+{
+  "name": "paisaproof",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PaisaProof - Autonomous AI-Powered Financial Reconciliation Agent for Small Businesses",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "prisma:generate": "npm --prefix backend run prisma:generate",
+    "prisma:push": "npm --prefix backend run prisma:push",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test"
+  }
+}

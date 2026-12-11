@@ -1,0 +1,481 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MemberRole {
+  OWNER
+  ACCOUNTANT
+  ADMIN
+}
+
+enum ImportType {
+  ORDERS
+  TRANSACTIONS
+}
+
+enum OrderPaymentStatus {
+  PAID
+  UNPAID
+  PARTIAL
+  PENDING
+  DISPUTED
+  OVERPAID
+}
+
+enum ReconciliationRunStatus {
+  PENDING
+  RUNNING
+  APPROVAL_REQUIRED
+  COMPLETED
+  FAILED
+}
+
+enum MatchConfidence {
+  HIGH
+  MEDIUM
+  LOW
+  UNMATCHED
+}
+
+enum MatchStatus {
+  CONFIRMED
+  UNCERTAIN
+  REJECTED
+}
+
+enum DiscrepancyCategory {
+  UNMATCHED_PAYMENT
+  UNPAID_ORDER
+  DUPLICATE_PAYMENT
+  AMOUNT_MISMATCH
+  PARTIAL_PAYMENT
+  UNCERTAIN_MATCH
+}
+
+enum DiscrepancyResolutionStatus {
+  OPEN
+  PENDING_APPROVAL
+  RESOLVED
+  REJECTED
+  IGNORED
+}
+
+enum AgentTaskStatus {
+  QUEUED
+  RUNNING
+  APPROVAL_REQUIRED
+  COMPLETED
+  FAILED
+}
+
+enum ToolExecutionStatus {
+  SUCCESS
+  FAILED
+  BLOCKED
+}
+
+enum ApprovalActionType {
+  MARK_DISCREPANCY_RESOLVED
+  UPDATE_ORDER_PAYMENT_STATUS
+  FLAG_DUPLICATE_FOR_REFUND
+  CONFIRM_UNCERTAIN_MATCH
+  RECONCILIATION_ADJUSTMENT
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXECUTED
+  VERIFIED
+  FAILED
+}
+
+enum ReportFormat {
+  JSON
+  CSV
+  PDF
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  memberships        BusinessMember[]
+  importBatches      ImportBatch[]
+  reconciliationRuns ReconciliationRun[]
+  agentTasks         AgentTask[]
+  requestedApprovals ApprovalRequest[]   @relation("ApprovalRequester")
+  reviewedApprovals  ApprovalRequest[]   @relation("ApprovalReviewer")
+  resolvedDiscrepancies Discrepancy[]    @relation("DiscrepancyResolver")
+  auditLogs          AuditLog[]
+  generatedReports   GeneratedReport[]
+
+  @@map("users")
+}
+
+model Business {
+  id             String   @id @default(uuid())
+  name           String
+  businessType   String   @default("Retail") @map("business_type")
+  gstin          String?
+  currency       String   @default("INR")
+  timezone       String   @default("Asia/Kolkata")
+  settings       Json     @default("{}")
+  isOnboarded    Boolean  @default(false) @map("is_onboarded")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  members            BusinessMember[]
+  orders             Order[]
+  transactions       PaymentTransaction[]
+  importBatches      ImportBatch[]
+  reconciliationRuns ReconciliationRun[]
+  matches            ReconciliationMatch[]
+  discrepancies      Discrepancy[]
+  agentTasks         AgentTask[]
+  agentToolLogs      AgentToolLog[]
+  approvalRequests   ApprovalRequest[]
+  auditLogs          AuditLog[]
+  generatedReports   GeneratedReport[]
+
+  @@map("businesses")
+}
+
+model BusinessMember {
+  id         String     @id @default(uuid())
+  businessId String     @map("business_id")
+  userId     String     @map("user_id")
+  role       MemberRole @default(OWNER)
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, userId])
+  @@index([userId])
+  @@map("business_members")
+}
+
+model ImportBatch {
+  id           String     @id @default(uuid())
+  businessId   String     @map("business_id")
+  uploadedById String     @map("uploaded_by_id")
+  type         ImportType
+  fileName     String     @map("file_name")
+  totalRows    Int        @default(0) @map("total_rows")
+  importedRows Int        @default(0) @map("imported_rows")
+  skippedRows  Int        @default(0) @map("skipped_rows")
+  invalidRows  Int        @default(0) @map("invalid_rows")
+  isSimulated  Boolean    @default(false) @map("is_simulated")
+  errorReport  Json?      @map("error_report")
+  columnMap    Json?      @map("column_map")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  business     Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  uploadedBy   User                 @relation(fields: [uploadedById], references: [id])
+  orders       Order[]
+  transactions PaymentTransaction[]
+
+  @@index([businessId, createdAt])
+  @@map("import_batches")
+}
+
+model Order {
+  id                String             @id @default(uuid())
+  businessId        String             @map("business_id")
+  importBatchId     String?            @map("import_batch_id")
+  orderCode         String             @map("order_code")
+  orderDate         DateTime           @map("order_date")
+  customerName      String             @map("customer_name")
+  customerReference String?            @map("customer_reference")
+  expectedAmount    Decimal            @db.Decimal(14, 2) @map("expected_amount")
+  paymentStatus     OrderPaymentStatus @default(PENDING) @map("payment_status")
+  paymentMethod     String             @map("payment_method")
+  isSimulated       Boolean            @default(false) @map("is_simulated")
+  rawRow            Json?              @map("raw_row")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  business      Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  importBatch   ImportBatch?          @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  matches       ReconciliationMatch[]
+  discrepancies Discrepancy[]
+
+  @@unique([businessId, orderCode])
+  @@index([businessId, orderDate])
+  @@index([businessId, paymentStatus])
+  @@index([businessId, customerReference])
+  @@map("orders")
+}
+
+model PaymentTransaction {
+  id               String   @id @default(uuid())
+  businessId       String   @map("business_id")
+  importBatchId    String?  @map("import_batch_id")
+  transactionCode  String   @map("transaction_code")
+  transactionDate  DateTime @map("transaction_date")
+  referenceId      String?  @map("reference_id")
+  amount           Decimal  @db.Decimal(14, 2)
+  transactionType  String   @default("CREDIT") @map("transaction_type")
+  paymentStatus    String   @default("SUCCESS") @map("payment_status")
+  payerReference   String?  @map("payer_reference")
+  paymentMethod    String   @map("payment_method")
+  normalizedDate   DateTime? @map("normalized_date")
+  normalizedRef    String?  @map("normalized_ref")
+  normalizedPayer  String?  @map("normalized_payer")
+  normalizedMethod String?  @map("normalized_method")
+  normalizedStatus String?  @map("normalized_status")
+  isNormalized     Boolean  @default(false) @map("is_normalized")
+  isSimulated      Boolean  @default(false) @map("is_simulated")
+  rawRow           Json?    @map("raw_row")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  business      Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  importBatch   ImportBatch?          @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  matches       ReconciliationMatch[]
+  discrepancies Discrepancy[]
+
+  @@unique([businessId, transactionCode])
+  @@index([businessId, transactionDate])
+  @@index([businessId, referenceId])
+  @@index([businessId, amount])
+  @@map("payment_transactions")
+}
+
+model ReconciliationRun {
+  id                      String                  @id @default(uuid())
+  businessId              String                  @map("business_id")
+  triggeredById           String                  @map("triggered_by_id")
+  status                  ReconciliationRunStatus @default(PENDING)
+  totalOrders             Int                     @default(0) @map("total_orders")
+  totalTransactions       Int                     @default(0) @map("total_transactions")
+  matchedCount            Int                     @default(0) @map("matched_count")
+  unmatchedCount          Int                     @default(0) @map("unmatched_count")
+  duplicateCount          Int                     @default(0) @map("duplicate_count")
+  mismatchCount           Int                     @default(0) @map("mismatch_count")
+  partialCount            Int                     @default(0) @map("partial_count")
+  uncertainCount          Int                     @default(0) @map("uncertain_count")
+  unpaidOrderCount        Int                     @default(0) @map("unpaid_order_count")
+  totalExpectedAmount     Decimal                 @default(0) @db.Decimal(14, 2) @map("total_expected_amount")
+  totalReceivedAmount     Decimal                 @default(0) @db.Decimal(14, 2) @map("total_received_amount")
+  totalReconciledAmount   Decimal                 @default(0) @db.Decimal(14, 2) @map("total_reconciled_amount")
+  totalDiscrepancyAmount  Decimal                 @default(0) @db.Decimal(14, 2) @map("total_discrepancy_amount")
+  completionPct           Decimal                 @default(0) @db.Decimal(5, 2) @map("completion_pct")
+  summary                 Json?
+  startedAt               DateTime                @default(now()) @map("started_at")
+  completedAt             DateTime?               @map("completed_at")
+  createdAt               DateTime                @default(now()) @map("created_at")
+  updatedAt               DateTime                @updatedAt @map("updated_at")
+
+  business      Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  triggeredBy   User                  @relation(fields: [triggeredById], references: [id])
+  matches       ReconciliationMatch[]
+  discrepancies Discrepancy[]
+  agentTasks    AgentTask[]
+  reports       GeneratedReport[]
+
+  @@index([businessId, createdAt])
+  @@map("reconciliation_runs")
+}
+
+model ReconciliationMatch {
+  id              String          @id @default(uuid())
+  runId           String          @map("run_id")
+  businessId      String          @map("business_id")
+  orderId         String          @map("order_id")
+  transactionId   String          @map("transaction_id")
+  matchLevel      Int             @map("match_level")
+  confidence      MatchConfidence
+  confidenceScore Decimal         @db.Decimal(5, 2) @map("confidence_score")
+  matchedAmount   Decimal         @db.Decimal(14, 2) @map("matched_amount")
+  isPartial       Boolean         @default(false) @map("is_partial")
+  status          MatchStatus     @default(CONFIRMED)
+  evidence        Json
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  run         ReconciliationRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  business    Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  order       Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  transaction PaymentTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, orderId, transactionId])
+  @@index([businessId, runId])
+  @@map("reconciliation_matches")
+}
+
+model Discrepancy {
+  id                  String                      @id @default(uuid())
+  runId               String                      @map("run_id")
+  businessId          String                      @map("business_id")
+  orderId             String?                     @map("order_id")
+  transactionId       String?                     @map("transaction_id")
+  category            DiscrepancyCategory
+  expectedAmount      Decimal                     @default(0) @db.Decimal(14, 2) @map("expected_amount")
+  receivedAmount      Decimal                     @default(0) @db.Decimal(14, 2) @map("received_amount")
+  differenceAmount    Decimal                     @default(0) @db.Decimal(14, 2) @map("difference_amount")
+  detectionReason     String                      @map("detection_reason")
+  agentRecommendation String?                     @map("agent_recommendation")
+  supportingEvidence  Json                        @map("supporting_evidence")
+  resolutionStatus    DiscrepancyResolutionStatus @default(OPEN) @map("resolution_status")
+  resolvedById        String?                     @map("resolved_by_id")
+  resolvedAt          DateTime?                   @map("resolved_at")
+  createdAt           DateTime                    @default(now()) @map("created_at")
+  updatedAt           DateTime                    @updatedAt @map("updated_at")
+
+  run              ReconciliationRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+  business         Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  order            Order?              @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  transaction      PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  resolvedBy       User?               @relation("DiscrepancyResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  approvalRequests ApprovalRequest[]
+
+  @@index([businessId, category])
+  @@index([businessId, resolutionStatus])
+  @@index([runId])
+  @@map("discrepancies")
+}
+
+model AgentTask {
+  id           String          @id @default(uuid())
+  businessId   String          @map("business_id")
+  runId        String?         @map("run_id")
+  createdById  String          @map("created_by_id")
+  instruction  String
+  executionMode String         @default("DEMO_MODE") @map("execution_mode")
+  provider     String          @default("demo")
+  model        String          @default("deterministic-agent-v1")
+  status       AgentTaskStatus @default(QUEUED)
+  plan         Json?
+  finalSummary String?         @map("final_summary")
+  toolCallCount Int            @default(0) @map("tool_call_count")
+  maxToolCalls Int             @default(20) @map("max_tool_calls")
+  durationMs   Int?            @map("duration_ms")
+  errorMessage String?         @map("error_message")
+  startedAt    DateTime?       @map("started_at")
+  completedAt  DateTime?       @map("completed_at")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  run              ReconciliationRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  createdBy        User              @relation(fields: [createdById], references: [id])
+  toolLogs         AgentToolLog[]
+  approvalRequests ApprovalRequest[]
+
+  @@index([businessId, createdAt])
+  @@index([status])
+  @@map("agent_tasks")
+}
+
+model AgentToolLog {
+  id            String              @id @default(uuid())
+  taskId        String              @map("task_id")
+  businessId    String              @map("business_id")
+  stepIndex     Int                 @map("step_index")
+  phase         String
+  toolName      String              @map("tool_name")
+  inputSummary  String              @map("input_summary")
+  outputSummary String              @map("output_summary")
+  rawInput      Json?               @map("raw_input")
+  rawOutput     Json?               @map("raw_output")
+  status        ToolExecutionStatus @default(SUCCESS)
+  errorMessage  String?             @map("error_message")
+  durationMs    Int                 @default(0) @map("duration_ms")
+  createdAt     DateTime            @default(now()) @map("created_at")
+
+  task     AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, stepIndex])
+  @@index([businessId, createdAt])
+  @@map("agent_tool_logs")
+}
+
+model ApprovalRequest {
+  id                 String             @id @default(uuid())
+  businessId         String             @map("business_id")
+  taskId             String?            @map("task_id")
+  discrepancyId      String?            @map("discrepancy_id")
+  requestedByType    String             @default("AGENT") @map("requested_by_type")
+  requestedByUserId  String?            @map("requested_by_user_id")
+  actionType         ApprovalActionType @map("action_type")
+  title              String
+  description        String
+  targetEntityType   String             @map("target_entity_type")
+  targetEntityId     String             @map("target_entity_id")
+  payload            Json
+  evidence           Json
+  status             ApprovalStatus     @default(PENDING)
+  reviewedById       String?            @map("reviewed_by_id")
+  reviewNote         String?            @map("review_note")
+  reviewedAt         DateTime?          @map("reviewed_at")
+  executedAt         DateTime?          @map("executed_at")
+  verificationResult Json?              @map("verification_result")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  business        Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  task            AgentTask?   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  discrepancy     Discrepancy? @relation(fields: [discrepancyId], references: [id], onDelete: SetNull)
+  requestedByUser User?        @relation("ApprovalRequester", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  reviewedBy      User?        @relation("ApprovalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([businessId, status])
+  @@index([taskId])
+  @@map("approval_requests")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  businessId String   @map("business_id")
+  userId     String?  @map("user_id")
+  actorType  String   @default("USER") @map("actor_type")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model GeneratedReport {
+  id          String       @id @default(uuid())
+  businessId  String       @map("business_id")
+  runId       String       @map("run_id")
+  createdById String       @map("created_by_id")
+  title       String
+  format      ReportFormat @default(JSON)
+  summary     Json
+  reportData  Json         @map("report_data")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  business  Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  run       ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  createdBy User              @relation(fields: [createdById], references: [id])
+
+  @@index([businessId, createdAt])
+  @@map("generated_reports")
+}
